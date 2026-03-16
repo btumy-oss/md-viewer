@@ -1,0 +1,476 @@
+package viewer
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/fsnotify/fsnotify"
+)
+
+type viewMode int
+
+const (
+	normalMode viewMode = iota
+	searchMode
+	tocMode
+)
+
+type tocEntry struct {
+	level int
+	title string
+	line  int
+}
+
+type fileReloadMsg struct {
+	content string
+}
+
+type model struct {
+	viewport     viewport.Model
+	content      string
+	rawContent   string
+	fileName     string
+	filePath     string
+	ready        bool
+	mode         viewMode
+	searchInput  textinput.Model
+	searchQuery  string
+	searchMatches []int
+	currentMatch int
+	tocEntries   []tocEntry
+	tocVisible   bool
+	tocSelected  int
+	watchMode    bool
+	renderedLines []string
+	width        int
+	height       int
+	style        string
+}
+
+func (m model) Init() tea.Cmd {
+	if m.watchMode {
+		return tea.Batch(textinput.Blink, watchFile(m.filePath))
+	}
+	return textinput.Blink
+}
+
+func watchFile(filePath string) tea.Cmd {
+	return func() tea.Msg {
+		watcher, err := fsnotify.NewWatcher()
+		if err != nil {
+			return nil
+		}
+		defer watcher.Close()
+
+		err = watcher.Add(filePath)
+		if err != nil {
+			return nil
+		}
+
+		for {
+			select {
+			case event, ok := <-watcher.Events:
+				if !ok {
+					return nil
+				}
+				if event.Op&fsnotify.Write == fsnotify.Write {
+					content, err := os.ReadFile(filePath)
+					if err != nil {
+						return nil
+					}
+					return fileReloadMsg{content: string(content)}
+				}
+			case <-watcher.Errors:
+				return nil
+			}
+		}
+	}
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	var cmds []tea.Cmd
+
+	switch msg := msg.(type) {
+	case fileReloadMsg:
+		m.rawContent = msg.content
+		m.content = msg.content
+		m.renderContent()
+		m.extractTOC()
+		cmds = append(cmds, watchFile(m.filePath))
+
+	case tea.KeyMsg:
+		if m.mode == searchMode {
+			switch msg.String() {
+			case "enter":
+				m.mode = normalMode
+				m.searchQuery = m.searchInput.Value()
+				if m.searchQuery != "" {
+					m.renderContent() // Re-render with highlighting
+					m.performSearch()
+					if len(m.searchMatches) > 0 {
+						m.currentMatch = 0
+						m.jumpToMatch()
+					}
+				}
+				return m, nil
+			case "esc":
+				m.mode = normalMode
+				m.searchInput.SetValue("")
+				m.searchQuery = ""
+				m.searchMatches = nil
+				m.currentMatch = 0
+				m.renderContent()
+				return m, nil
+			default:
+				m.searchInput, cmd = m.searchInput.Update(msg)
+				return m, cmd
+			}
+		}
+
+		if m.mode == tocMode {
+			switch msg.String() {
+			case "q", "esc", "t":
+				m.tocVisible = false
+				m.mode = normalMode
+				return m, nil
+			case "up", "k":
+				if m.tocSelected > 0 {
+					m.tocSelected--
+				}
+				return m, nil
+			case "down", "j":
+				if m.tocSelected < len(m.tocEntries)-1 {
+					m.tocSelected++
+				}
+				return m, nil
+			case "enter":
+				if m.tocSelected < len(m.tocEntries) {
+					m.jumpToTOCEntry(m.tocEntries[m.tocSelected])
+					m.tocVisible = false
+					m.mode = normalMode
+				}
+				return m, nil
+			}
+			return m, nil
+		}
+
+		// Normal mode
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "g":
+			m.viewport.GotoTop()
+			return m, nil
+		case "G":
+			m.viewport.GotoBottom()
+			return m, nil
+		case "/", "ctrl+f":
+			m.mode = searchMode
+			m.searchInput.Focus()
+			m.searchInput.SetValue("")
+			return m, nil
+		case "n":
+			if len(m.searchMatches) > 0 {
+				m.currentMatch = (m.currentMatch + 1) % len(m.searchMatches)
+				m.jumpToMatch()
+			}
+			return m, nil
+		case "N":
+			if len(m.searchMatches) > 0 {
+				m.currentMatch--
+				if m.currentMatch < 0 {
+					m.currentMatch = len(m.searchMatches) - 1
+				}
+				m.jumpToMatch()
+			}
+			return m, nil
+		case "t":
+			m.tocVisible = !m.tocVisible
+			if m.tocVisible {
+				m.mode = tocMode
+				m.tocSelected = 0
+			}
+			return m, nil
+		}
+
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		headerHeight := 2
+		footerHeight := 2
+		verticalMargins := headerHeight + footerHeight
+
+		if !m.ready {
+			m.viewport = viewport.New(msg.Width, msg.Height-verticalMargins)
+			m.viewport.YPosition = headerHeight
+			m.renderContent()
+			m.extractTOC()
+			m.ready = true
+		} else {
+			m.viewport.Width = msg.Width
+			m.viewport.Height = msg.Height - verticalMargins
+			m.renderContent()
+		}
+	}
+
+	m.viewport, cmd = m.viewport.Update(msg)
+	cmds = append(cmds, cmd)
+	return m, tea.Batch(cmds...)
+}
+
+func (m *model) renderContent() {
+	if m.viewport.Width == 0 {
+		return
+	}
+
+	renderer, err := glamour.NewTermRenderer(
+		glamour.WithStandardStyle(m.style),
+		glamour.WithWordWrap(m.viewport.Width-4),
+	)
+	if err != nil {
+		m.viewport.SetContent("Error rendering markdown: " + err.Error())
+		return
+	}
+
+	// Render markdown normally first
+	rendered, err := renderer.Render(m.content)
+	if err != nil {
+		m.viewport.SetContent("Error rendering markdown: " + err.Error())
+		return
+	}
+
+	// Apply search highlighting to the rendered output
+	if m.searchQuery != "" {
+		rendered = m.highlightRenderedMatches(rendered)
+	}
+
+	m.renderedLines = strings.Split(rendered, "\n")
+	m.viewport.SetContent(rendered)
+}
+
+func (m *model) highlightRenderedMatches(rendered string) string {
+	if m.searchQuery == "" {
+		return rendered
+	}
+
+	// Create case-insensitive regex for the search query
+	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(m.searchQuery))
+	if err != nil {
+		return rendered
+	}
+
+	// Use inverse video to highlight - swaps foreground/background colors
+	// This preserves whatever styling is already there
+	highlightStart := "\033[7m"  // Inverse video on
+	highlightEnd := "\033[27m"   // Inverse video off
+
+	// Replace all matches with highlighted version
+	result := re.ReplaceAllStringFunc(rendered, func(match string) string {
+		return highlightStart + match + highlightEnd
+	})
+
+	return result
+}
+
+func (m *model) performSearch() {
+	m.searchMatches = nil
+	if m.searchQuery == "" {
+		return
+	}
+
+	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(m.searchQuery))
+	if err != nil {
+		return
+	}
+
+	for i, line := range m.renderedLines {
+		if re.MatchString(line) {
+			m.searchMatches = append(m.searchMatches, i)
+		}
+	}
+}
+
+func (m *model) jumpToMatch() {
+	if len(m.searchMatches) == 0 || m.currentMatch >= len(m.searchMatches) {
+		return
+	}
+
+	targetLine := m.searchMatches[m.currentMatch]
+	m.viewport.SetYOffset(targetLine)
+}
+
+func (m *model) extractTOC() {
+	m.tocEntries = nil
+	lines := strings.Split(m.rawContent, "\n")
+
+	headerRe := regexp.MustCompile(`^(#{1,6})\s+(.+)$`)
+
+	for i, line := range lines {
+		if matches := headerRe.FindStringSubmatch(line); matches != nil {
+			level := len(matches[1])
+			title := strings.TrimSpace(matches[2])
+			m.tocEntries = append(m.tocEntries, tocEntry{
+				level: level,
+				title: title,
+				line:  i,
+			})
+		}
+	}
+}
+
+func (m *model) jumpToTOCEntry(entry tocEntry) {
+	// Find the approximate position in rendered content
+	// This is a simple heuristic - could be improved
+	targetLine := entry.line * 2 // Rough estimate
+	if targetLine < len(m.renderedLines) {
+		m.viewport.SetYOffset(targetLine)
+	}
+}
+
+func (m model) View() string {
+	if !m.ready {
+		return "\n  Initializing..."
+	}
+
+	// Header
+	headerStyle := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("99")).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderBottom(true).
+		Width(m.viewport.Width)
+
+	watchIndicator := ""
+	if m.watchMode {
+		watchIndicator = " 🔄"
+	}
+	header := headerStyle.Render(fmt.Sprintf(" 📄 %s%s", m.fileName, watchIndicator))
+
+	// Footer
+	var footer string
+	if m.mode == searchMode {
+		footer = m.renderSearchFooter()
+	} else {
+		footer = m.renderNormalFooter()
+	}
+
+	// TOC Sidebar
+	if m.tocVisible {
+		return m.renderWithTOC(header, footer)
+	}
+
+	return fmt.Sprintf("%s\n%s\n%s", header, m.viewport.View(), footer)
+}
+
+func (m model) renderNormalFooter() string {
+	footerStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("241")).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderTop(true).
+		Width(m.viewport.Width)
+
+	scrollPercent := int(m.viewport.ScrollPercent() * 100)
+	position := fmt.Sprintf("%d%%", scrollPercent)
+	if scrollPercent >= 100 {
+		position = "Bottom"
+	} else if scrollPercent == 0 {
+		position = "Top"
+	}
+
+	instructions := "↑/↓: scroll • /: search • t: TOC • g/G: top/bottom • q: quit"
+	if m.searchQuery != "" {
+		matchInfo := fmt.Sprintf(" [%d/%d matches]", m.currentMatch+1, len(m.searchMatches))
+		instructions = "n/N: next/prev • " + instructions + matchInfo
+	}
+
+	footerText := fmt.Sprintf(" %s | %s", instructions, position)
+	return footerStyle.Render(footerText)
+}
+
+func (m model) renderSearchFooter() string {
+	footerStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("241")).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderTop(true).
+		Width(m.viewport.Width)
+
+	searchPrompt := fmt.Sprintf(" Search: %s", m.searchInput.View())
+	return footerStyle.Render(searchPrompt)
+}
+
+func (m model) renderWithTOC(header, footer string) string {
+	tocWidth := 40
+
+	tocStyle := lipgloss.NewStyle().
+		Width(tocWidth).
+		Height(m.viewport.Height).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderRight(true).
+		Padding(1)
+
+	var tocContent strings.Builder
+	tocContent.WriteString(lipgloss.NewStyle().Bold(true).Render("Table of Contents"))
+	tocContent.WriteString("\n\n")
+
+	for i, entry := range m.tocEntries {
+		indent := strings.Repeat("  ", entry.level-1)
+		prefix := "  "
+		if i == m.tocSelected {
+			prefix = "→ "
+		}
+		line := fmt.Sprintf("%s%s%s\n", prefix, indent, entry.title)
+		if i == m.tocSelected {
+			line = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("99")).Render(line)
+		}
+		tocContent.WriteString(line)
+	}
+
+	toc := tocStyle.Render(tocContent.String())
+
+	// Adjust viewport width for content
+	viewportContent := m.viewport.View()
+
+	contentArea := lipgloss.JoinHorizontal(lipgloss.Top, toc, viewportContent)
+
+	return fmt.Sprintf("%s\n%s\n%s", header, contentArea, footer)
+}
+
+// Start launches the markdown viewer
+func Start(content, fileName string, watchMode bool, style string) error {
+	ti := textinput.New()
+	ti.Placeholder = "Search..."
+	ti.CharLimit = 100
+
+	m := model{
+		content:      content,
+		rawContent:   content,
+		fileName:     fileName,
+		filePath:     fileName,
+		ready:        false,
+		mode:         normalMode,
+		searchInput:  ti,
+		watchMode:    watchMode,
+		tocVisible:   false,
+		style:        style,
+	}
+
+	p := tea.NewProgram(
+		m,
+		tea.WithAltScreen(),
+		tea.WithMouseCellMotion(),
+	)
+
+	if _, err := p.Run(); err != nil {
+		return fmt.Errorf("error running viewer: %w", err)
+	}
+
+	return nil
+}
