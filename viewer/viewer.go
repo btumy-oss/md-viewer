@@ -3,7 +3,10 @@ package viewer
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -26,6 +29,18 @@ type tocEntry struct {
 	level int
 	title string
 	line  int
+}
+
+type link struct {
+	text string
+	url  string
+	line int
+}
+
+type historyEntry struct {
+	content  string
+	filePath string
+	yOffset  int
 }
 
 type fileReloadMsg struct {
@@ -52,6 +67,9 @@ type model struct {
 	width        int
 	height       int
 	style        string
+	links        []link
+	history      []historyEntry
+	historyIndex int
 }
 
 func (m model) Init() tea.Cmd {
@@ -104,6 +122,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.content = msg.content
 		m.renderContent()
 		m.extractTOC()
+		m.extractLinks()
 		cmds = append(cmds, watchFile(m.filePath))
 
 	case tea.KeyMsg:
@@ -199,6 +218,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.tocSelected = 0
 			}
 			return m, nil
+		case "enter":
+			// Follow link at current line
+			if link := m.getLinkAtCurrentLine(); link != nil {
+				return m, m.followLink(link)
+			}
+			return m, nil
+		case "b", "alt+left":
+			m.goBack()
+			return m, nil
+		case "f", "alt+right":
+			m.goForward()
+			return m, nil
 		}
 
 	case tea.WindowSizeMsg:
@@ -213,6 +244,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.viewport.YPosition = headerHeight
 			m.renderContent()
 			m.extractTOC()
+			m.extractLinks()
 			m.ready = true
 		} else {
 			m.viewport.Width = msg.Width
@@ -326,6 +358,170 @@ func (m *model) extractTOC() {
 	}
 }
 
+func (m *model) extractLinks() {
+	m.links = nil
+	lines := strings.Split(m.rawContent, "\n")
+
+	// Match markdown links: [text](url)
+	linkRe := regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
+
+	for i, line := range lines {
+		matches := linkRe.FindAllStringSubmatch(line, -1)
+		for _, match := range matches {
+			if len(match) >= 3 {
+				m.links = append(m.links, link{
+					text: match[1],
+					url:  match[2],
+					line: i,
+				})
+			}
+		}
+	}
+}
+
+func (m *model) getLinkAtCurrentLine() *link {
+	currentLine := m.viewport.YOffset
+	// Account for rendering offset (headers, padding, etc.)
+	// Check links near the current viewport position
+	for i := range m.links {
+		// Rough heuristic: rendered line is approximately 2x source line
+		renderedLine := m.links[i].line * 2
+		if renderedLine >= currentLine-2 && renderedLine <= currentLine+2 {
+			return &m.links[i]
+		}
+	}
+	return nil
+}
+
+func (m *model) followLink(l *link) tea.Cmd {
+	// Save current state to history
+	m.history = append(m.history[:m.historyIndex+1], historyEntry{
+		content:  m.rawContent,
+		filePath: m.filePath,
+		yOffset:  m.viewport.YOffset,
+	})
+	m.historyIndex = len(m.history) - 1
+
+	// Determine link type and handle accordingly
+	url := l.url
+
+	// Check if it's a web URL
+	if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
+		m.openInBrowser(url)
+		return nil
+	}
+
+	// Check if it's an anchor link (same document)
+	if strings.HasPrefix(url, "#") {
+		m.jumpToAnchor(url[1:])
+		return nil
+	}
+
+	// Otherwise treat as file path (relative or absolute)
+	targetPath := url
+	if !filepath.IsAbs(targetPath) {
+		// Resolve relative to current file's directory
+		baseDir := filepath.Dir(m.filePath)
+		targetPath = filepath.Join(baseDir, targetPath)
+	}
+
+	// Clean the path
+	targetPath = filepath.Clean(targetPath)
+
+	// Check if file exists
+	if _, err := os.Stat(targetPath); os.IsNotExist(err) {
+		return nil // File doesn't exist, do nothing
+	}
+
+	// Read and load the new file
+	content, err := os.ReadFile(targetPath)
+	if err != nil {
+		return nil
+	}
+
+	m.rawContent = string(content)
+	m.content = string(content)
+	m.filePath = targetPath
+	m.fileName = filepath.Base(targetPath)
+	m.searchQuery = ""
+	m.searchMatches = nil
+	m.renderContent()
+	m.extractTOC()
+	m.extractLinks()
+	m.viewport.GotoTop()
+
+	return nil
+}
+
+func (m *model) openInBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "linux":
+		cmd = exec.Command("xdg-open", url)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", url)
+	}
+	if cmd != nil {
+		cmd.Start()
+	}
+}
+
+func (m *model) jumpToAnchor(anchor string) {
+	// Convert anchor to header text (rough match)
+	anchorLower := strings.ToLower(anchor)
+	anchorLower = strings.ReplaceAll(anchorLower, "-", " ")
+
+	for _, entry := range m.tocEntries {
+		titleLower := strings.ToLower(entry.title)
+		if strings.Contains(titleLower, anchorLower) {
+			m.jumpToTOCEntry(entry)
+			return
+		}
+	}
+}
+
+func (m *model) goBack() {
+	if m.historyIndex <= 0 {
+		return
+	}
+
+	m.historyIndex--
+	entry := m.history[m.historyIndex]
+
+	m.rawContent = entry.content
+	m.content = entry.content
+	m.filePath = entry.filePath
+	m.fileName = filepath.Base(entry.filePath)
+	m.searchQuery = ""
+	m.searchMatches = nil
+	m.renderContent()
+	m.extractTOC()
+	m.extractLinks()
+	m.viewport.SetYOffset(entry.yOffset)
+}
+
+func (m *model) goForward() {
+	if m.historyIndex >= len(m.history)-1 {
+		return
+	}
+
+	m.historyIndex++
+	entry := m.history[m.historyIndex]
+
+	m.rawContent = entry.content
+	m.content = entry.content
+	m.filePath = entry.filePath
+	m.fileName = filepath.Base(entry.filePath)
+	m.searchQuery = ""
+	m.searchMatches = nil
+	m.renderContent()
+	m.extractTOC()
+	m.extractLinks()
+	m.viewport.SetYOffset(entry.yOffset)
+}
+
 func (m *model) jumpToTOCEntry(entry tocEntry) {
 	// Find the approximate position in rendered content
 	// This is a simple heuristic - could be improved
@@ -385,13 +581,25 @@ func (m model) renderNormalFooter() string {
 		position = "Top"
 	}
 
+	// Check if there's a link at current line
+	var linkInfo string
+	if link := m.getLinkAtCurrentLine(); link != nil {
+		linkInfo = fmt.Sprintf(" 🔗 [%s](%s) • Enter: follow", link.text, link.url)
+	}
+
+	// Add history navigation hints
+	historyInfo := ""
+	if len(m.history) > 0 {
+		historyInfo = " • b/f: back/forward"
+	}
+
 	instructions := "↑/↓: scroll • /: search • t: TOC • g/G: top/bottom • q: quit"
 	if m.searchQuery != "" {
 		matchInfo := fmt.Sprintf(" [%d/%d matches]", m.currentMatch+1, len(m.searchMatches))
 		instructions = "n/N: next/prev • " + instructions + matchInfo
 	}
 
-	footerText := fmt.Sprintf(" %s | %s", instructions, position)
+	footerText := fmt.Sprintf(" %s%s%s | %s", instructions, historyInfo, linkInfo, position)
 	return footerStyle.Render(footerText)
 }
 
@@ -460,6 +668,8 @@ func Start(content, fileName string, watchMode bool, style string) error {
 		watchMode:    watchMode,
 		tocVisible:   false,
 		style:        style,
+		history:      make([]historyEntry, 0),
+		historyIndex: -1,
 	}
 
 	p := tea.NewProgram(

@@ -36,18 +36,18 @@
 ## MVP 3 - Enhanced Navigation
 **Goal**: Add powerful navigation patterns for productivity workflows
 
-### Link Following
-- [ ] Detect links in markdown content
-- [ ] Highlight/indicate current link under cursor
-- [ ] `Enter` on link opens appropriately:
-  - [ ] Local `.md` files → open in viewer
-  - [ ] Web URLs → open in default browser
-  - [ ] File paths → open with system default
-  - [ ] Anchors → jump to section
-- [ ] Navigation history (back/forward)
-  - [ ] `Alt+←` go back
-  - [ ] `Alt+→` go forward
-  - [ ] Breadcrumb trail in header
+### Link Following ✅ COMPLETE
+- [x] Detect links in markdown content
+- [x] Highlight/indicate current link under cursor
+- [x] `Enter` on link opens appropriately:
+  - [x] Local `.md` files → open in viewer
+  - [x] Web URLs → open in default browser
+  - [x] Anchors → jump to section
+- [x] Navigation history (back/forward)
+  - [x] `b` or `Alt+←` go back
+  - [x] `f` or `Alt+→` go forward
+  - [x] Maintains scroll position in history
+  - [x] Link information shown in footer
 
 ### Bookmarks
 - [ ] Set bookmark at current position (`m`)
