@@ -12,9 +12,17 @@ Try following these links to see the viewer in action:
 
 ## Feature Tour
 
-### 1. Reading Documents
+### 1. Reading Documents & The Cursor
 
-You're already doing it! Use the arrow keys or `j`/`k` to scroll up and down.
+You're already doing it! Use the arrow keys or `j`/`k` to move through the document.
+
+**Notice the ▶ indicator** on the left side? That's your cursor showing your current line!
+- Press **`j`** (or down arrow) to move the cursor down one line
+- Press **`k`** (or up arrow) to move the cursor up one line
+- The viewport automatically scrolls to keep the cursor visible
+- You always know exactly where you are in the document
+- When the cursor lands on a link, the footer shows: **🔗 [link text]**
+- Just press **Enter** to follow that link!
 
 ### 2. Searching Content
 
@@ -35,15 +43,23 @@ Press `t` to open the Table of Contents sidebar. You can:
 
 **Links are always visible** - look for underlined blue text throughout the document!
 
-**Try it now:**
+**Two ways to follow links:**
+
+**Method 1: Use the cursor (Quick & Easy)**
+1. Scroll with **arrow keys** or **`j`/`k`** until the cursor (**▶**) is on a link
+2. Footer will show: **🔗 [link text]**
+3. Press **Enter** to follow the link!
+
+**Method 2: Link Mode (Precise Navigation)**
 1. Press **`l`** to enter Link Mode
 2. Use **`j`/`k`** (or arrow keys) to navigate through all links
 3. The selected link will be highlighted with cyan background and arrows: **► link ◄**
 4. Press **Enter** to follow the selected link
 5. Press **Esc** to exit Link Mode
-6. Press **`b`** to go back to previous documents
 
-**Quick tip:** The footer shows how many links are in the document. Press `l` anytime to start navigating them!
+**Going back:** Press **`b`** to return to previous documents
+
+**Quick tip:** The footer shows how many links are in the document: **• l: links (7)**
 
 ### 5. Navigation History
 

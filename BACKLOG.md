@@ -33,7 +33,7 @@
 
 ---
 
-## MVP 3 - Enhanced Navigation
+## MVP 3 - Enhanced Navigation ✅ COMPLETE
 **Goal**: Add powerful navigation patterns for productivity workflows
 
 ### Link Following ✅ COMPLETE
@@ -49,6 +49,15 @@
   - [x] Maintains scroll position in history
   - [x] Link information shown in footer
 
+### Multiple Files ✅ COMPLETE
+- [x] Accept multiple files as arguments
+- [x] Tab interface for switching between files
+- [x] `Tab`/`Shift+Tab` to cycle through files
+- [x] Number keys (1-9) for direct tab access
+- [x] Close current tab (`x`)
+- [x] Tab list in header bar
+- [x] Preserve state per tab (scroll position, search, etc.)
+
 ### Bookmarks
 - [ ] Set bookmark at current position (`m`)
 - [ ] Jump to bookmark (`` ` `` or `'`)
@@ -56,15 +65,6 @@
 - [ ] Persist bookmarks to `~/.md-viewer/bookmarks.json`
 - [ ] List all bookmarks (`M`)
 - [ ] Clear bookmark (`dm{a-z}`)
-
-### Multiple Files
-- [ ] Accept multiple files as arguments
-- [ ] Tab interface for switching between files
-- [ ] `Tab`/`Shift+Tab` to cycle through files
-- [ ] Number keys (1-9) for direct tab access
-- [ ] Close current tab (`x`)
-- [ ] Tab list in header bar
-- [ ] Preserve state per tab (scroll position, search, etc.)
 
 ---
 
@@ -225,8 +225,8 @@ Foundation for all features
 ### v0.2.0 - MVP 2 ✅
 Search, TOC, and Watch mode
 
-### v0.3.0 - MVP 3 (Next Release)
-Link following, bookmarks, multiple files
+### v0.3.0 - MVP 3 ✅
+Link following, navigation history, and multiple files with tabs
 
 ### v0.4.0 - MVP 4
 Copy mode, advanced search

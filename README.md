@@ -25,7 +25,12 @@ A powerful, elegant command-line markdown viewer built with Go.
   - Perfect for live editing workflows
   - Visual indicator when watching
 
-### Link Navigation (MVP 3)
+### Link Navigation & Multiple Files (MVP 3)
+- **Cursor Line Indicator**: A **▶** shows your current line position
+  - The cursor moves line-by-line as you press arrow keys or `j`/`k`
+  - The viewport auto-scrolls when cursor reaches edges
+  - Footer shows link info when cursor is on a link: **🔗 [link text]**
+  - Press `Enter` to follow the link at cursor position
 - **Visual Link Indicators**: All links are underlined and blue in the document
 - **Link Mode**: Press `l` to enter link navigation mode
   - All links in document are always visible (underlined, blue)
@@ -43,6 +48,12 @@ A powerful, elegant command-line markdown viewer built with Go.
   - `b` or `Alt+←` to go back
   - `f` or `Alt+→` to go forward
   - Maintains scroll position in history
+- **Multiple Files with Tabs**: Open multiple markdown files simultaneously
+  - Each file opens in its own tab
+  - Switch between tabs with `Tab`/`Shift+Tab` or `1`-`9`
+  - Close tabs with `x`
+  - Each tab preserves its own state (scroll position, search, TOC, etc.)
+  - Tab list shown in header when multiple files are open
 
 ## Installation
 
@@ -56,6 +67,9 @@ go build -o md-viewer
 # Basic usage
 ./md-viewer path/to/file.md
 
+# Open multiple files in tabs
+./md-viewer file1.md file2.md file3.md
+
 # Watch mode (auto-reload on file changes)
 ./md-viewer --watch path/to/file.md
 
@@ -67,6 +81,9 @@ go build -o md-viewer
 
 # Combine flags
 ./md-viewer --watch --style dark examples/example.md
+
+# Open multiple files with watch mode
+./md-viewer --watch file1.md file2.md file3.md
 ```
 
 ### Available Styles
@@ -80,10 +97,10 @@ go build -o md-viewer
 ## Keyboard Controls
 
 ### Navigation
-- `↑`/`↓` or `j`/`k` - Scroll up/down line by line
-- `Page Up`/`Page Down` - Scroll by page
-- `g` or `Home` - Jump to top
-- `G` or `End` - Jump to bottom
+- `↑`/`↓` or `j`/`k` - Move cursor up/down line by line (viewport auto-scrolls)
+- `Page Up`/`Page Down` - Move cursor by page
+- `g` or `Home` - Jump cursor to top
+- `G` or `End` - Jump cursor to bottom
 
 ### Search
 - `/` or `Ctrl+F` - Open search
@@ -99,12 +116,20 @@ go build -o md-viewer
 - `Esc` or `q` - Close TOC
 
 ### Links & History
+- **Cursor shows current position** - Look for the **▶** indicator
+- `Enter` - Follow link at cursor position (when cursor is on a link)
 - `l` - Enter link navigation mode
 - `j`/`k` or `↑`/`↓` - Navigate through links (in link mode)
 - `Enter` - Follow selected link (in link mode)
 - `Esc` - Exit link mode
 - `b` or `Alt+←` - Go back in history
 - `f` or `Alt+→` - Go forward in history
+
+### Tabs (Multiple Files)
+- `Tab` - Switch to next tab
+- `Shift+Tab` - Switch to previous tab
+- `1`-`9` - Jump directly to tab 1-9
+- `x` - Close current tab (quits if last tab)
 
 ### General
 - `q` or `Ctrl+C` - Quit
