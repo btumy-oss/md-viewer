@@ -23,6 +23,7 @@ const (
 	normalMode viewMode = iota
 	searchMode
 	tocMode
+	linkMode
 )
 
 type tocEntry struct {
@@ -68,6 +69,7 @@ type model struct {
 	height       int
 	style        string
 	links        []link
+	selectedLink int
 	history      []historyEntry
 	historyIndex int
 }
@@ -181,6 +183,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		if m.mode == linkMode {
+			switch msg.String() {
+			case "q", "esc", "l":
+				m.mode = normalMode
+				return m, nil
+			case "j", "down", "n":
+				if len(m.links) > 0 {
+					m.selectedLink = (m.selectedLink + 1) % len(m.links)
+					m.jumpToSelectedLink()
+				}
+				return m, nil
+			case "k", "up", "N":
+				if len(m.links) > 0 {
+					m.selectedLink--
+					if m.selectedLink < 0 {
+						m.selectedLink = len(m.links) - 1
+					}
+					m.jumpToSelectedLink()
+				}
+				return m, nil
+			case "enter":
+				if len(m.links) > 0 && m.selectedLink < len(m.links) {
+					return m, m.followLink(&m.links[m.selectedLink])
+				}
+				return m, nil
+			}
+			return m, nil
+		}
+
 		// Normal mode
 		switch msg.String() {
 		case "q", "ctrl+c":
@@ -218,10 +249,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.tocSelected = 0
 			}
 			return m, nil
-		case "enter":
-			// Follow link at current line
-			if link := m.getLinkAtCurrentLine(); link != nil {
-				return m, m.followLink(link)
+		case "l":
+			// Enter link mode
+			if len(m.links) > 0 {
+				m.mode = linkMode
+				m.selectedLink = 0
+				m.jumpToSelectedLink()
 			}
 			return m, nil
 		case "b", "alt+left":
@@ -284,6 +317,14 @@ func (m *model) renderContent() {
 		rendered = m.highlightRenderedMatches(rendered)
 	}
 
+	// Highlight all links to make them visible
+	rendered = m.highlightAllLinks(rendered)
+
+	// If in link mode, highlight the selected link
+	if m.mode == linkMode && len(m.links) > 0 && m.selectedLink < len(m.links) {
+		rendered = m.highlightSelectedLink(rendered, &m.links[m.selectedLink])
+	}
+
 	m.renderedLines = strings.Split(rendered, "\n")
 	m.viewport.SetContent(rendered)
 }
@@ -307,6 +348,61 @@ func (m *model) highlightRenderedMatches(rendered string) string {
 	// Replace all matches with highlighted version
 	result := re.ReplaceAllStringFunc(rendered, func(match string) string {
 		return highlightStart + match + highlightEnd
+	})
+
+	return result
+}
+
+func (m *model) highlightAllLinks(rendered string) string {
+	// Make all links underlined and blue-ish so they're always visible
+	for i := range m.links {
+		linkText := m.links[i].text
+		escapedText := regexp.QuoteMeta(linkText)
+
+		re, err := regexp.Compile(escapedText)
+		if err != nil {
+			continue
+		}
+
+		// Underline + blue color
+		highlightStart := "\033[4m\033[38;5;33m"  // Underline + blue
+		highlightEnd := "\033[24m\033[39m"        // No underline + default color
+
+		// Replace first occurrence (to avoid highlighting same text multiple times)
+		found := false
+		rendered = re.ReplaceAllStringFunc(rendered, func(match string) string {
+			if !found {
+				found = true
+				return highlightStart + match + highlightEnd
+			}
+			return match
+		})
+	}
+	return rendered
+}
+
+func (m *model) highlightSelectedLink(rendered string, link *link) string {
+	// Highlight the selected link with bright cyan background and arrows
+	linkText := link.text
+	escapedText := regexp.QuoteMeta(linkText)
+
+	re, err := regexp.Compile(escapedText)
+	if err != nil {
+		return rendered
+	}
+
+	// Bright cyan background with black text and arrows
+	highlightStart := "\033[48;5;51m\033[38;5;16m"
+	highlightEnd := "\033[0m"
+
+	// Only highlight the first occurrence
+	found := false
+	result := re.ReplaceAllStringFunc(rendered, func(match string) string {
+		if !found {
+			found = true
+			return highlightStart + " ► " + match + " ◄ " + highlightEnd
+		}
+		return match
 	})
 
 	return result
@@ -337,6 +433,19 @@ func (m *model) jumpToMatch() {
 
 	targetLine := m.searchMatches[m.currentMatch]
 	m.viewport.SetYOffset(targetLine)
+}
+
+func (m *model) jumpToSelectedLink() {
+	if len(m.links) == 0 || m.selectedLink >= len(m.links) {
+		return
+	}
+
+	// Jump to the line where the selected link is
+	// Use the same heuristic as TOC (line * 2)
+	targetLine := m.links[m.selectedLink].line * 2
+	if targetLine < len(m.renderedLines) {
+		m.viewport.SetYOffset(targetLine)
+	}
 }
 
 func (m *model) extractTOC() {
@@ -554,6 +663,8 @@ func (m model) View() string {
 	var footer string
 	if m.mode == searchMode {
 		footer = m.renderSearchFooter()
+	} else if m.mode == linkMode {
+		footer = m.renderLinkFooter()
 	} else {
 		footer = m.renderNormalFooter()
 	}
@@ -581,16 +692,16 @@ func (m model) renderNormalFooter() string {
 		position = "Top"
 	}
 
-	// Check if there's a link at current line
-	var linkInfo string
-	if link := m.getLinkAtCurrentLine(); link != nil {
-		linkInfo = fmt.Sprintf(" 🔗 [%s](%s) • Enter: follow", link.text, link.url)
-	}
-
 	// Add history navigation hints
 	historyInfo := ""
 	if len(m.history) > 0 {
 		historyInfo = " • b/f: back/forward"
+	}
+
+	// Add link mode hint
+	linkHint := ""
+	if len(m.links) > 0 {
+		linkHint = fmt.Sprintf(" • l: links (%d)", len(m.links))
 	}
 
 	instructions := "↑/↓: scroll • /: search • t: TOC • g/G: top/bottom • q: quit"
@@ -599,7 +710,27 @@ func (m model) renderNormalFooter() string {
 		instructions = "n/N: next/prev • " + instructions + matchInfo
 	}
 
-	footerText := fmt.Sprintf(" %s%s%s | %s", instructions, historyInfo, linkInfo, position)
+	footerText := fmt.Sprintf(" %s%s%s | %s", instructions, historyInfo, linkHint, position)
+	return footerStyle.Render(footerText)
+}
+
+func (m model) renderLinkFooter() string {
+	footerStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("241")).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderTop(true).
+		Width(m.viewport.Width)
+
+	var linkInfo string
+	if len(m.links) > 0 && m.selectedLink < len(m.links) {
+		link := m.links[m.selectedLink]
+		linkInfo = fmt.Sprintf("Link %d/%d: [%s](%s)", m.selectedLink+1, len(m.links), link.text, link.url)
+	} else {
+		linkInfo = "No links in document"
+	}
+
+	instructions := "j/k or ↑/↓: navigate • Enter: follow • Esc: exit link mode"
+	footerText := fmt.Sprintf(" %s | %s", instructions, linkInfo)
 	return footerStyle.Render(footerText)
 }
 

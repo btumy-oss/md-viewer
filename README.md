@@ -26,15 +26,22 @@ A powerful, elegant command-line markdown viewer built with Go.
   - Visual indicator when watching
 
 ### Link Navigation (MVP 3)
-- **Follow Links**: Press `Enter` on a link to open it
+- **Visual Link Indicators**: All links are underlined and blue in the document
+- **Link Mode**: Press `l` to enter link navigation mode
+  - All links in document are always visible (underlined, blue)
+  - Navigate through links with `j`/`k` or `↑`/`↓`
+  - Selected link is highlighted with **cyan background and arrows (► link ◄)**
+  - Footer shows current link number and details
+  - Press `Enter` to follow the selected link
+  - Press `Esc` to exit link mode
+- **Link Types Supported**:
   - Local `.md` files → open in viewer
   - Web URLs → open in default browser
-  - Anchor links → jump to section in same document
+  - Anchor links (#section) → jump to section in same document
   - Relative paths resolved correctly
 - **Navigation History**: Browse through visited documents
   - `b` or `Alt+←` to go back
   - `f` or `Alt+→` to go forward
-  - Footer shows link information when hovering
   - Maintains scroll position in history
 
 ## Installation
@@ -92,7 +99,10 @@ go build -o md-viewer
 - `Esc` or `q` - Close TOC
 
 ### Links & History
-- `Enter` - Follow link at current position
+- `l` - Enter link navigation mode
+- `j`/`k` or `↑`/`↓` - Navigate through links (in link mode)
+- `Enter` - Follow selected link (in link mode)
+- `Esc` - Exit link mode
 - `b` or `Alt+←` - Go back in history
 - `f` or `Alt+→` - Go forward in history
 
